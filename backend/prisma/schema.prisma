@@ -1,0 +1,89 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String           @id @default(uuid())
+  googleId  String           @unique
+  name      String
+  email     String           @unique
+  avatarUrl String?
+  createdAt DateTime         @default(now())
+  slack     SlackConnection?
+  senders   Sender[]
+  campaigns Campaign[]
+}
+
+model SlackConnection {
+  id         String   @id @default(uuid())
+  userId     String   @unique
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  webhookUrl String // secret: never returned to the frontend
+  teamName   String
+  channel    String
+  active     Boolean  @default(true) // false once Slack reports the webhook revoked
+  createdAt  DateTime @default(now())
+}
+
+model Sender {
+  id                String     @id @default(uuid())
+  userId            String
+  user              User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name              String
+  fromEmail         String
+  smtpHost          String     @default("smtp.ethereal.email")
+  smtpPort          Int        @default(587)
+  smtpUser          String
+  smtpPassEncrypted String // AES-256-GCM, never stored in plain text
+  createdAt         DateTime   @default(now())
+  campaigns         Campaign[]
+
+  @@index([userId])
+}
+
+model Campaign {
+  id             String   @id @default(uuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  senderId       String
+  sender         Sender   @relation(fields: [senderId], references: [id])
+  subject        String
+  body           String
+  startTime      DateTime
+  delayBetweenMs Int
+  hourlyLimit    Int
+  createdAt      DateTime @default(now())
+  emails         Email[]
+
+  @@index([userId])
+}
+
+enum EmailStatus {
+  scheduled
+  processing
+  sent
+  failed
+  rate_limited_delayed
+}
+
+model Email {
+  id          String      @id // uuid generated in app, also the BullMQ jobId
+  campaignId  String
+  campaign    Campaign    @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  sequence    Int // index in campaign; emails are slotted in this order
+  recipient   String
+  scheduledAt DateTime // the reserved send slot
+  status      EmailStatus @default(scheduled)
+  sentAt      DateTime?
+  error       String?
+  messageId   String?
+  attempts    Int         @default(0)
+
+  @@unique([campaignId, sequence])
+  @@index([status, scheduledAt])
+}
